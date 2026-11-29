@@ -1,0 +1,73 @@
+name: Build Tactical Arms
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Extract source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP=$(find . -maxdepth 3 -type f -iname "tacticalarms-*-build.zip" | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: tacticalarms-*-build.zip not found!"
+            exit 1
+          fi
+          echo "Using: $ZIP"
+          rm -rf work
+          mkdir -p work
+          unzip -q "$ZIP" -d work
+          find work -maxdepth 2 | head -30
+
+      - name: Remap sources intermediary -> yarn
+        working-directory: work
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o yarn.jar "https://maven.fabricmc.net/net/fabricmc/yarn/1.20.6+build.3/yarn-1.20.6+build.3-v2.jar"
+          python3 remap.py yarn.jar
+          echo "Leftover intermediary names:"
+          grep -rhoE "\b(class|method|field)_[0-9]+" src/main/java | sort -u | head -50 || true
+
+      - name: Build mod
+        working-directory: work
+        run: gradle clean build --no-daemon
+
+      - name: Verify JAR
+        shell: bash
+        run: |
+          set -e
+          find work/build/libs -maxdepth 1 -type f -name '*.jar'
+          find work/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' | grep -q . \
+            || { echo "ERROR: No mod JAR generated!"; exit 1; }
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tactical-Arms-1.5.2
+          path: work/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 30
